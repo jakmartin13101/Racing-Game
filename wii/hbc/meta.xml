@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<app version="1">
+  <name>Gravel Riot</name>
+  <coder>Jonathan</coder>
+  <version>0.1</version>
+  <release_date>20261202000000</release_date>
+  <short_description>Volcano trophy-truck racing</short_description>
+  <long_description>The Wii edition of Gravel Riot: race trophy trucks round four volcano tracks against up to seven AI drivers.
+
+Hold the Wii Remote sideways and steer with the D-pad or by tilting it (MINUS swaps between the two), or plug in a Nunchuk and steer with the stick. A GameCube controller works too.</long_description>
+  <ahb_access/>
+</app>

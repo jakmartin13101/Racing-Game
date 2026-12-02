@@ -1,0 +1,57 @@
+# Builds the Wii edition (wii/) with devkitPPC and packages it for the Homebrew Channel.
+# Every run keeps the zip as a workflow artifact; pushes to the default branch also attach it to the "wii-latest" release.
+name: Build Gravel Riot for Wii
+
+on:
+  push:
+    branches: [main, claude/project-thread-x5x21c]
+    paths: ['wii/**', '.github/workflows/wii.yml']
+  pull_request:
+    paths: ['wii/**', '.github/workflows/wii.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Wii .dol and Homebrew Channel zip
+    runs-on: ubuntu-latest
+    container: devkitpro/devkitppc:latest
+    defaults:
+      run:
+        working-directory: wii
+    steps:
+      - uses: actions/checkout@v4
+      - run: make
+      - run: make package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gravelriot-wii
+          path: wii/dist/gravelriot-wii.zip
+
+  release:
+    name: Attach to the wii-latest release
+    needs: build
+    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: gravelriot-wii
+      - name: Move the "wii-latest" tag to this commit
+        run: |
+          git tag -f wii-latest
+          git push -f origin refs/tags/wii-latest
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: wii-latest
+          name: Gravel Riot for Wii (homebrew)
+          make_latest: false
+          files: gravelriot-wii.zip
+          body: |
+            **Download `gravelriot-wii.zip` below**, unzip it onto the root of an SD card (it makes `apps/gravelriot/`),
+            and launch Gravel Riot from the Homebrew Channel. Or open `apps/gravelriot/boot.dol` in the Dolphin emulator.
+
+            Built from ${{ github.sha }}.

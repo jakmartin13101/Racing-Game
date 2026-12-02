@@ -9,7 +9,7 @@ import { terrainAxes, axisIndex, smoothstep } from './common.js';
 export function buildCrust({ world, quality, masks, trackGrid, lavaGrid, features, M, tex, group }) {
   const q = quality.name;
   // how far either side of the road the fresh-lava detail runs (the band frays out in lobes at its edge)
-  const D = { low: 45, medium: 70, high: 90, ultra: 60 }[q] ?? 70;
+  const D = { lite: 35, low: 45, medium: 70, high: 90, ultra: 60 }[q] ?? 70;
   const { ax, az, ok } = terrainAxes(world, quality);
   const nx = ax.length, nz = az.length;
   const mark = new Uint8Array(nx * nz);

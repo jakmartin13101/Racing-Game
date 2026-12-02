@@ -13,6 +13,12 @@ export const platform = (() => {
 
 // Graphics presets. Browser and phone builds run lighter and capped at 30 fps; the desktop app goes full quality.
 export const PRESETS = {
+  // for old and weak hardware, with budgets sized as if for a Wii (88 MB of memory, a 729 MHz CPU, a 480p picture;
+  // see src/lite.js): drawn at 480 lines and scaled up, no screen effects, no shadow maps (a soft blob under each
+  // truck instead), every truck on the light model, textures cut to 256 px (512 on the trucks), a 900 m draw distance
+  // hidden in fog, flat stand-in textures past 90 m, and scenery out of range dropped from graphics memory
+  lite: { terrainStep: 5, fieldRocks: 70, shadow: 0, ao: false, pixelRatio: 1, maxLines: 480, aiLod: true, lodOnly: true, bloom: false,
+    post: false, damageDetail: 0.25, blurSamples: 0, skids: 250, lite: true, drawDistance: 900, texMax: 256, carTexMax: 512, farTexture: 90 },
   low: { terrainStep: 4, fieldRocks: 220, shadow: 1024, ao: false, pixelRatio: 1.25, aiLod: true, bloom: true, damageDetail: 0.4, blurSamples: 6, skids: 600 },
   medium: { terrainStep: 3, fieldRocks: 450, shadow: 2048, ao: false, pixelRatio: 1.5, aiLod: true, bloom: true, damageDetail: 0.7, blurSamples: 8, skids: 1200 },
   high: { terrainStep: 2, fieldRocks: 700, shadow: 4096, ao: true, pixelRatio: 2, aiLod: false, bloom: true, damageDetail: 1, blurSamples: 12, skids: 2000 },
@@ -66,5 +72,7 @@ export function quality() {
   if (params.has('sub')) q.substeps = +params.get('sub');
   // Ultra renders at least 1.5x the screen resolution and scales down, for clean edges and fine detail
   q.pixelRatio = Math.max(Math.min(devicePixelRatio, q.pixelRatio), q.minPixelRatio || 0);
+  // Lite draws a fixed number of lines (480) whatever the window, and the browser scales the picture up
+  if (q.maxLines) q.pixelRatio = Math.min(q.pixelRatio, q.maxLines / Math.max(1, innerHeight));
   return q;
 }

@@ -2,10 +2,12 @@ import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { Damage } from './damage.js';
+import { blobShadow } from './lite.js';
 
 const WHEELS = ['wheel_FL', 'wheel_FR', 'wheel_RL', 'wheel_RR'];
 const _p = new THREE.Vector3(), _r = new THREE.Vector3(), _v = new THREE.Vector3(), _s = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
 const _up2 = new THREE.Vector3(), _q = new THREE.Quaternion();
+const _f = new THREE.Vector3();
 
 // Trophy-truck tune. Units: metres, kg, N.
 export const TUNE = {
@@ -96,14 +98,17 @@ export function addStaticBoxes(phys, boxes) {
 }
 
 // ---------------------------------------------------------------- truck model and materials
-export async function loadTruckAssets(renderer) {
+// lite: only a lighter cut of the light model is loaded (every truck uses it: models/truck_lite.glb, about 14k
+// triangles from tools/lite_models.mjs), and the paint and glass lose their clear coat
+export async function loadTruckAssets(renderer, { lite = false } = {}) {
   const BASE = import.meta.env.BASE_URL;
   const loader = new GLTFLoader();
   const [full, lod] = await Promise.all([
-    loader.loadAsync(`${BASE}models/truck.glb`), loader.loadAsync(`${BASE}models/truck_lod.glb`),
+    lite ? null : loader.loadAsync(`${BASE}models/truck.glb`), loader.loadAsync(`${BASE}models/truck_${lite ? 'lite' : 'lod'}.glb`),
   ]);
   const mats = await truckMaterials(renderer);
-  for (const root of [full.scene, lod.scene]) {
+  if (lite) for (const m of Object.values(mats)) if (m.clearcoat) { m.clearcoat = 0; m.clearcoatMap = null; }
+  for (const root of [full?.scene, lod.scene].filter(Boolean)) {
     root.traverse((o) => {
       if (!o.isMesh) return;
       o.castShadow = true; o.receiveShadow = true;
@@ -113,7 +118,7 @@ export async function loadTruckAssets(renderer) {
       if (mats[name]) o.material = mats[name];
     });
   }
-  return { full: full.scene, lod: lod.scene, mats };
+  return { full: full?.scene || lod.scene, lod: lod.scene, mats };
 }
 
 async function truckMaterials(renderer) {
@@ -242,7 +247,7 @@ function hubMesh(side) {
 
 // ---------------------------------------------------------------- vehicle
 export class Vehicle {
-  constructor({ phys, scene, assets, paint = PAINTS[0], lodOnly = false, name = '', number = 0, isPlayer = false, crash = null }) {
+  constructor({ phys, scene, assets, paint = PAINTS[0], lodOnly = false, blob = false, name = '', number = 0, isPlayer = false, crash = null }) {
     Object.assign(this, { phys, scene, name, number, isPlayer, paint });
     this.mats = assets.mats;
     this.input = { throttle: 0, brake: 0, steer: 0, hand: 0, boost: 0 };
@@ -262,6 +267,8 @@ export class Vehicle {
     this.parts = parts;
     this.group.add(this.lod);
     scene.add(this.group);
+    // no shadow maps (Lite): a soft dark patch on the ground under the truck instead
+    if (blob) { this.blob = blobShadow(TUNE.half.x * 2.5, TUNE.half.z * 2.3); scene.add(this.blob); }
     this.createBody();
     this.damage = crash ? new Damage(this, crash) : null;
     this.skids = crash?.skids || null;
@@ -551,6 +558,27 @@ export class Vehicle {
       }
       if (this.skids && dt > 0) this.skidMark(i);
     }
+    if (this.blob) this.syncBlob();
+  }
+
+  // the blob shadow lies on the ground under the wheels that touch it, turned with the truck; in the air it stays
+  // on the last ground seen and fades as the truck climbs away from it
+  syncBlob() {
+    const vc = this.vc, b = this.blob;
+    let n = 0, y = 0;
+    for (let i = 0; i < this.nWheels; i++) {
+      if (this.lostWheels.has(i) || !vc.wheelIsInContact(i)) continue;
+      y += vc.wheelContactPoint(i).y; n++;
+    }
+    const p = this.group.position;
+    if (n) this.blobY = y / n;
+    else if (this.blobY == null) this.blobY = p.y - 1;
+    const h = Math.max(0, p.y - this.blobY - 0.6);
+    b.position.set(p.x, this.blobY + 0.04, p.z);
+    _f.set(0, 0, 1).applyQuaternion(this.group.quaternion);
+    b.rotation.set(0, Math.atan2(_f.x, _f.z), 0);
+    b.material.opacity = Math.max(0, 1 - h / 6);
+    b.visible = b.material.opacity > 0.02 && this.group.visible;
   }
 
   // tyre marks from sideways slide at the contact patch, wheelspin off the line, locked brakes and the handbrake
@@ -580,5 +608,6 @@ export class Vehicle {
     this.phys.removeVehicleController(this.vc);
     this.phys.removeRigidBody(this.body);
     this.scene.remove(this.group);
+    if (this.blob) { this.scene.remove(this.blob); this.blob.geometry.dispose(); this.blob.material.dispose(); }
   }
 }

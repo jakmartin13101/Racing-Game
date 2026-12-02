@@ -30,7 +30,7 @@ export class Race {
       const isPlayer = k === playerSlot;
       const d = isPlayer ? { name: playerName || 'YOU', number: 27 } : DRIVERS[ai % DRIVERS.length];
       const paint = isPlayer ? PAINTS[playerPaint] : PAINTS[paints[ai % paints.length]];
-      const v = new Vehicle({ phys, scene, assets, paint, isPlayer, name: d.name, number: d.number, lodOnly: !isPlayer && quality.aiLod, crash });
+      const v = new Vehicle({ phys, scene, assets, paint, isPlayer, name: d.name, number: d.number, lodOnly: !!quality.lodOnly || (!isPlayer && quality.aiLod), blob: !quality.shadow, crash });
       const st = { v, i: 0, lap: 0, dist: 0, lastSafe: 0, finished: false, time: 0, isPlayer, racing: false, respawn: false };
       if (!isPlayer) { st.ai = new AIDriver(v, track, this.diff, mulberry(seed * 31 + ai * 7 + 1)); ai++; }
       this.cars.push(st);

@@ -23,6 +23,7 @@ import { settings, saveSettings, quality as qualityPreset, platform } from './se
 import { mulberry } from './world.js';
 import { loadTrackIndex, pickRegion, switchRegion } from './regions.js';
 import { buildKaiele, KaieleHazards } from './kaiele/region.js';
+import { shrinkTextures, Streamer } from './lite.js';
 
 const params = new URLSearchParams(location.search);
 // ?trace: every half second, each truck's row, speed and wheels down (for headless test runs)
@@ -40,7 +41,8 @@ const loadStep = (frac, txt) => { $('loadbar').style.width = `${Math.round(frac 
 const renderer = new THREE.WebGLRenderer({ powerPreference: 'high-performance', antialias: false, stencil: false, depth: true });
 renderer.setPixelRatio(quality.pixelRatio);
 renderer.setSize(innerWidth, innerHeight);
-renderer.shadowMap.enabled = true;
+// (Lite has no shadow maps: each truck gets a blob shadow instead)
+renderer.shadowMap.enabled = !!quality.shadow;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 document.body.appendChild(renderer.domElement);
@@ -57,12 +59,15 @@ const gpu = (() => {
   } catch { return { name: '', software: false }; }
 })();
 const ULTRA = !!quality.ultra;
+// Lite: Wii-class budgets (see src/lite.js)
+const LITE = !!quality.lite;
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.25, 9000);
+// (Lite draws nothing past its draw distance; the fog hides the edge)
+const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.25, quality.drawDistance || 9000);
 
 loadStep(0.05, 'LOADING SKY…');
-const skyParts = await buildSky(renderer, scene);
+const skyParts = await buildSky(renderer, scene, { shrink: LITE ? 1 : 0 });
 const { sun } = skyParts;
 // Ultra: ash haze that pools in the valleys and glows towards the sun (patches shaders before any compile)
 if (ULTRA && !params.has('nofog')) patchHeightFog(sun);
@@ -71,8 +76,8 @@ const fogBase = { color: fogColor, density: 0.00028, sun: 2.8 };
 scene.fog = new THREE.FogExp2(fogColor, fogBase.density);
 
 const sunLight = new THREE.DirectionalLight(0xfff0dc, 2.8);
-sunLight.castShadow = true;
-const shadowRes = Math.min(quality.shadow, renderer.capabilities.maxTextureSize);
+sunLight.castShadow = !!quality.shadow;
+const shadowRes = Math.min(quality.shadow || 512, renderer.capabilities.maxTextureSize);
 sunLight.shadow.mapSize.set(shadowRes, shadowRes);
 const sc = sunLight.shadow.camera;
 const SR = quality.shadowRange || 70;
@@ -99,7 +104,7 @@ loadStep(0.3, 'BUILDING TERRAIN…');
 const island = ISLAND ? await buildKaiele({ renderer, scene, world, M, quality, tracks, sun, sunLight, camera, loadStep, fog: fogBase }) : null;
 if (!ISLAND) {
   scene.add(buildTerrain(world, M, quality));
-  for (const t of tracks) scene.add(buildTrackRibbon(world, M, t));
+  for (const t of tracks) scene.add(buildTrackRibbon(world, M, t, quality));
 }
 const lava = buildLava(world, M);
 scene.add(lava);
@@ -112,7 +117,7 @@ scene.add(plume);
 const ash = buildAsh();
 ash.visible = !ISLAND;
 scene.add(ash);
-const dust = new Dust(M, 700);
+const dust = new Dust(M, LITE ? 250 : 700);
 dust.mat.uniforms.uSun.value.copy(sun);
 scene.add(dust.mesh);
 const ambient = ISLAND ? island.ambient : new Ambient({ scene, world, M, quality, tracks, sun });
@@ -132,11 +137,28 @@ const skids = new SkidMarks(scene, params.has('noskid') ? 1 : quality.skids || 1
 const crash = { scene, debris, fx: crashFx, breakables, detail: quality.damageDetail, skids, boomT: params.has('boomt') ? +params.get('boomt') : null };
 scene.add(camera);
 loadStep(0.8, 'LOADING TRUCKS…');
-const assets = await loadTruckAssets(renderer);
+const assets = await loadTruckAssets(renderer, { lite: !!quality.lodOnly });
+// Lite: textures cut down before they reach the graphics card (the trucks' less, so they stay easy to tell apart),
+// and the scenery handed to the streamer, which keeps only what is near in graphics memory
+if (quality.texMax) {
+  for (const m of Object.values(assets.mats)) shrinkTextures(m, quality.carTexMax);
+  shrinkTextures(scene, quality.texMax);
+  // (the shared material sets, which the hazards made at the start of each race use too)
+  const loose = Object.values(M).flatMap((v) => (v?.isTexture ? [v] : Object.values(v || {}))).filter((t) => t?.isTexture);
+  for (const t of loose) shrinkTextures(new THREE.MeshBasicMaterial({ map: t }), quality.texMax);
+}
+const streamer = LITE ? new Streamer(scene, { range: quality.drawDistance, far: quality.farTexture }) : null;
+streamer?.collect();
 
 // weather and time of day: the sky, light, fog, rain, snow and lightning, and wet or snowy surfaces
 const weather = new Weather({ renderer, scene, sky: skyParts, sun, sunLight, hemi, quality, heightAt: world.heightAt, fogBase: fogBase.density });
 weather.adopt(scene);
+// (the far stand-ins get the weather too, and are compiled now so the first one to show doesn't stall)
+if (streamer) {
+  const farRoot = streamer.farRoot();
+  weather.adopt(farRoot);
+  try { renderer.compile(farRoot, camera, scene); } catch (e) { console.warn('lite: stand-in compile', e); }
+}
 weather.on('thunder', (e) => { if (race && state === 'race') rig.bump(Math.min(0.3, e.k * 0.35)); });
 // the sun moves with the time of day: keep everything that was lit from the old direction in step
 weather.on('change', () => {
@@ -205,20 +227,25 @@ grain.blendMode.opacity.value = 0.06;
 const shafts = ULTRA && !params.has('noshafts') ? new SunShafts(camera, sun) : null;
 const focusFx = ULTRA && !params.has('nodof') ? new Focus(camera) : null;
 const bloomPass = new EffectPass(camera, ...(focusFx ? [focusFx.effect] : []), bloom, ...(shafts ? [shafts.effect] : []));
-composer.addPass(bloomPass);
+// Lite keeps only the colour grade (a Wii has no screen effects to spare): no bloom, motion blur, lens drops,
+// vignette, film grain or anti-aliasing
+const POST = quality.post !== false;
+if (POST) composer.addPass(bloomPass);
 const mblur = new MotionBlurEffect(quality.blurSamples);
 const blurPass = new EffectPass(camera, mblur);
-composer.addPass(blurPass);
+if (POST) composer.addPass(blurPass);
 // rain on the lens (its own pass: it bends the picture), skipped entirely in the dry
 const lensPass = weather.lens ? new EffectPass(camera, weather.lens) : null;
-if (lensPass) { lensPass.enabled = false; composer.addPass(lensPass); }
-const finalPass = new EffectPass(camera, tone, grade, contrast, vignette, grain, new SMAAEffect({ preset: ULTRA ? SMAAPreset.ULTRA : SMAAPreset.MEDIUM }));
+if (lensPass) { lensPass.enabled = false; if (POST) composer.addPass(lensPass); }
+const finalPass = POST ? new EffectPass(camera, tone, grade, contrast, vignette, grain, new SMAAEffect({ preset: ULTRA ? SMAAPreset.ULTRA : SMAAPreset.MEDIUM }))
+  : new EffectPass(camera, tone, grade, contrast);
 composer.addPass(finalPass);
 if (params.get('breakao') === 'all') finalPass.fullscreenMaterial.colorWrite = false; // (test: the whole effect chain fails)
 // last resort, set by the start-up check below: draw the world straight to the screen, with none of the effects
 let plain = false;
 
 addEventListener('resize', () => {
+  if (quality.maxLines) renderer.setPixelRatio(qualityPreset().pixelRatio);
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
@@ -342,6 +369,8 @@ function startRace(cfg) {
   rig.setMode(S.camera);
   lastCount = null;
   lapStart = 0; bestLap = null; lastLap = 0;
+  // (Lite: anything this race made, cut down like the rest)
+  if (quality.texMax) shrinkTextures(scene, quality.texMax);
   warmCrashShaders();
 }
 
@@ -563,6 +592,8 @@ function frame(real) {
   const wxBase = ISLAND && weather.cond?.weather === 'clear' && weather.cond?.time === 'day';
   scene.fog.color.copy(wxBase ? fogBase.color : weather.fogColor).lerp(fogHot, envK * 0.55 * weather.T.light);
   scene.fog.density = (wxBase ? fogBase.density : weather.fogDensity) * (1 + envK * 0.8);
+  // Lite: thick enough that the world has faded out by the draw distance
+  if (LITE) scene.fog.density = Math.max(scene.fog.density, 1.9 / quality.drawDistance);
   sunLight.intensity = (wxBase ? fogBase.sun : weather.sunIntensity) * (1 - envK * 0.3);
   plume.material.uniforms.uFogColor.value.copy(scene.fog.color);
   plume.material.uniforms.uFogDensity.value = scene.fog.density;
@@ -581,6 +612,7 @@ function frame(real) {
   if (lensPass) lensPass.enabled = weather.lens.uniforms.get('uRain').value > 0.002 || weather.lens.uniforms.get('uSnow').value > 0.002;
   props.update?.(t);
   island?.update(t, dt, camera, race);
+  streamer?.update(real, camera);
   // shadow frustum follows the focus point, texel-snapped to stop shimmering
   const texel = (sc.right - sc.left) / sunLight.shadow.mapSize.x;
   tmp.copy(focus);
@@ -597,8 +629,15 @@ function frame(real) {
   if (shafts) shafts.update(camera);
   if (focusFx) focusFx.update(focus, !!rig.cine, race ? rig.mode : 'menu');
   mblur.track(camera, blurAmt);
+  // (Lite counts the triangles of the whole frame for its FPS line, not just the last screen pass)
+  if (LITE) { renderer.info.autoReset = false; renderer.info.reset(); }
   if (plain) renderer.render(scene, camera); else composer.render(dt);
-  if (S.showFps) { fpsAvg += (1 / Math.max(real, 1e-3) - fpsAvg) * 0.05; hud.fps.textContent = `${Math.round(fpsAvg)} FPS`; }
+  if (S.showFps) {
+    fpsAvg += (1 / Math.max(real, 1e-3) - fpsAvg) * 0.05;
+    // Lite also shows what is in graphics memory: geometries and textures loaded, and how many are streamed out
+    const mem = renderer.info.memory, st = streamer?.stats;
+    hud.fps.textContent = `${Math.round(fpsAvg)} FPS${st ? ` · ${mem.geometries} geo ${mem.textures} tex · ${st.geoOut + st.texOut} out · ${renderer.info.render.triangles} tri` : ''}`;
+  }
   else hud.fps.textContent = '';
 }
 
@@ -677,6 +716,7 @@ if (params.has('race')) {
   ui.show(params.get('screen') || 'title');
 }
 
+window.__renderer = renderer; window.__streamer = streamer; window.__scene = scene; // (test hooks: memory and streaming checks)
 const still = params.has('still') ? +params.get('still') || 1 : 0;
 if (still) {
   for (let i = 0; i < still - 1; i++) frameNoRender(1 / 60);

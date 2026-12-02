@@ -14,6 +14,8 @@ export const vegWind = { strength: { value: 1 }, dir: { value: new THREE.Vector2
 // LOD radii (m) and densities per graphics preset. near: full models; far: impostor cards (trees only)
 const PRESET = {
 // full: the share of the near radius drawn with the full models (the rest with the light ones)
+  // (Lite: trees end well inside its 900 m draw distance)
+  lite: { near: 60, full: 0, far: 650, small: 0.25, trees: 0.55, detail: 0, tex: '_1k' },
   low: { near: 85, full: 0, far: 900, small: 0.45, trees: 0.75, detail: 0, tex: '_1k' },
   medium: { near: 120, full: 0.4, far: 1300, small: 0.7, trees: 0.9, detail: 1, tex: '_1k' },
   high: { near: 155, full: 0.45, far: 1800, small: 1, trees: 1, detail: 1, tex: '' },

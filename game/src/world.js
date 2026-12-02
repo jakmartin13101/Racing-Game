@@ -115,8 +115,8 @@ export function buildTerrain(world, M, quality) {
   geo.computeVertexNormals();
   geo.computeBoundingSphere();
 
-  // world-space normal map baked from the 1.5 m heightfield
-  const NS = 2048;
+  // world-space normal map baked from the 1.5 m heightfield (Lite: a quarter of the memory)
+  const NS = quality.lite ? 1024 : 2048;
   const nd = new Uint8Array(NS * NS * 4);
   const tmp = new THREE.Vector3();
   for (let j = 0; j < NS; j++) {
@@ -257,6 +257,7 @@ float ambientOcclusion = gAO;
 reflectedLight.indirectDiffuse *= ambientOcclusion;
 reflectedLight.directDiffuse *= mix(1.0, ambientOcclusion, 0.5);`);
   };
+  if (quality.lite) return terrainTiles(geo, n, mat);
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
   mesh.castShadow = false;
@@ -264,18 +265,87 @@ reflectedLight.directDiffuse *= mix(1.0, ambientOcclusion, 0.5);`);
   return mesh;
 }
 
+// Lite: the ground cut into tiles of 64 x 64 grid squares, each with its own vertices (the normals come from the
+// whole grid, so the seams don't show), so tiles out of view or past the draw distance aren't drawn and can be
+// dropped from graphics memory. Past 350 m a tile drops to every other grid line (a quarter of the triangles); a
+// skirt hanging off each tile's edges hides the cracks where a fine tile meets a coarse one.
+const TILE_LOD = [[1, 0], [2, 350]];
+function terrainTiles(full, n, mat, T = 64) {
+  const P = full.attributes.position.array, N = full.attributes.normal.array;
+  const group = new THREE.Group();
+  const level = (i0, j0, w, h, s) => {
+    const W = (w - 1) / s + 1, H = (h - 1) / s + 1, nv = W * H, skirt = 2 * (W + H) - 4;
+    const pos = new Float32Array((nv + skirt) * 3), nor = new Float32Array((nv + skirt) * 3);
+    const put = (dst, i, j, drop) => {
+      const src = ((j0 + j * s) * n + i0 + i * s) * 3;
+      for (let c = 0; c < 3; c++) { pos[dst * 3 + c] = P[src + c]; nor[dst * 3 + c] = N[src + c]; }
+      pos[dst * 3 + 1] -= drop;
+    };
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) put(j * W + i, i, j, 0);
+    const tris = [];
+    for (let j = 0; j < H - 1; j++) for (let i = 0; i < W - 1; i++) {
+      const a = j * W + i, b = a + 1, c = a + W, d = c + 1;
+      tris.push(a, c, b, b, c, d);
+    }
+    // the border, walked round the tile, each vertex with a copy 4 m below it; a wall between the two rings
+    const ring = [];
+    for (let i = 0; i < W - 1; i++) ring.push([i, 0]);
+    for (let j = 0; j < H - 1; j++) ring.push([W - 1, j]);
+    for (let i = W - 1; i > 0; i--) ring.push([i, H - 1]);
+    for (let j = H - 1; j > 0; j--) ring.push([0, j]);
+    ring.forEach(([i, j], k) => put(nv + k, i, j, 4));
+    for (let k = 0; k < ring.length; k++) {
+      const k2 = (k + 1) % ring.length;
+      const a = ring[k][1] * W + ring[k][0], b = ring[k2][1] * W + ring[k2][0];
+      tris.push(a, b, nv + k, b, nv + k2, nv + k);
+      tris.push(a, nv + k, b, b, nv + k, nv + k2); // (both faces: the walk turns either way round the tile)
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    geo.setIndex(new THREE.BufferAttribute(nv + skirt > 65535 ? new Uint32Array(tris) : new Uint16Array(tris), 1));
+    geo.computeBoundingSphere();
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.receiveShadow = true;
+    return mesh;
+  };
+  for (let j0 = 0; j0 < n - 1; j0 += T) {
+    for (let i0 = 0; i0 < n - 1; i0 += T) {
+      const w = Math.min(n - 1, i0 + T) - i0 + 1, h = Math.min(n - 1, j0 + T) - j0 + 1;
+      // (each level is moved to sit round the tile's centre, as the LOD measures the distance to its own position)
+      const lod = new THREE.LOD();
+      for (const [s, d] of TILE_LOD) if ((w - 1) % s === 0 && (h - 1) % s === 0) lod.addLevel(level(i0, j0, w, h, s), d);
+      const c = lod.levels[0].object.geometry.boundingSphere.center.clone();
+      for (const L of lod.levels) { L.object.geometry.translate(-c.x, -c.y, -c.z); L.object.geometry.computeBoundingSphere(); }
+      lod.position.copy(c);
+      group.add(lod);
+    }
+  }
+  full.dispose();
+  return group;
+}
+
 // ---------------------------------------------------------------- track surface ribbon
-export function buildTrackRibbon(world, M, track) {
+export function buildTrackRibbon(world, M, track, quality = {}) {
   const c = track.centre;
   const W = track.width;
   const closed = track.closed;
   const shared = track.shared || [];
-  const across = [-1.6, -1.25, -1.0, -0.85, -0.7, -0.55, -0.4, -0.25, -0.12, 0, 0.12, 0.25, 0.4, 0.55, 0.7, 0.85, 1.0, 1.25, 1.6];
+  // Lite: 6 strips across instead of 18 and every other row along, cut into pieces of about 300 m so what is out
+  // of view or past the draw distance isn't drawn (a sixth of the triangles)
+  const lite = !!quality.lite;
+  const across = lite ? [-1.6, -1.0, -0.5, 0, 0.5, 1.0, 1.6]
+    : [-1.6, -1.25, -1.0, -0.85, -0.7, -0.55, -0.4, -0.25, -0.12, 0, 0.12, 0.25, 0.4, 0.55, 0.7, 0.85, 1.0, 1.25, 1.6];
+  const step = lite ? 2 : 1;
   const n = c.length;
-  const verts = [], uvs = [], idx = [];
+  const verts = [], uvs = [];
   let s = 0;
   const rows = closed ? n + 1 : n;
-  for (let i = 0; i < rows; i++) {
+  // the centreline points used, in order (the last always, so the ends meet)
+  const R = [];
+  for (let i = 0; i < rows; i += step) R.push(i);
+  if (R[R.length - 1] !== rows - 1) R.push(rows - 1);
+  R.forEach((i, r) => {
     const p = c[i % n];
     const q = closed ? c[(i + 1) % n] : c[Math.min(i + 1, n - 1)];
     const o = closed ? p : c[Math.max(i - 1, 0)];
@@ -289,27 +359,42 @@ export function buildTrackRibbon(world, M, track) {
       verts.push(x, y, z);
       uvs.push(s, lat);
     }
-    if (i < rows - 1) s += Math.hypot(q[0] - p[0], q[2] - p[2]);
-  }
+    const next = R[r + 1];
+    if (next !== undefined) for (let k = i; k < next; k++) s += Math.hypot(c[(k + 1) % n][0] - c[k % n][0], c[(k + 1) % n][2] - c[k % n][2]);
+  });
   const m = across.length;
-  for (let i = 0; i < rows - 1; i++) {
-    if (c[i][4] && c[(i + 1) % n][4]) continue; // lava gap at the jump
-    if (shared.some(([a, b]) => i >= a && i + 1 < b)) continue; // drawn by the track it borrows
-    for (let j = 0; j < m - 1; j++) {
-      const a = i * m + j, b = a + 1, cc = a + m, d = cc + 1;
-      idx.push(a, b, cc, b, d, cc);
-    }
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geo.setIndex(idx);
-  geo.computeVertexNormals();
   const mat = roadMaterial(M, W, closed ? 1e9 : s);
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.receiveShadow = true;
-  mesh.renderOrder = 1;
-  return mesh;
+  // one piece from row r0 to r1 (the whole ribbon unless Lite)
+  const piece = (r0, r1) => {
+    const idx = [];
+    for (let r = r0; r < r1; r++) {
+      const i = R[r], i2 = R[r + 1];
+      if (c[i % n][4] && c[i2 % n][4]) continue; // lava gap at the jump
+      if (shared.some(([a, b]) => i >= a && i2 < b)) continue; // drawn by the track it borrows
+      for (let j = 0; j < m - 1; j++) {
+        const a = (r - r0) * m + j, b = a + 1, cc = a + m, d = cc + 1;
+        idx.push(a, b, cc, b, d, cc);
+      }
+    }
+    if (!idx.length) return null;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(verts.slice(r0 * m * 3, (r1 + 1) * m * 3), 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs.slice(r0 * m * 2, (r1 + 1) * m * 2), 2));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.receiveShadow = true;
+    mesh.renderOrder = 1;
+    return mesh;
+  };
+  if (!lite) return piece(0, R.length - 1);
+  const group = new THREE.Group();
+  const per = Math.max(8, Math.round(300 / Math.max(0.1, s / Math.max(1, R.length - 1))));
+  for (let r0 = 0; r0 < R.length - 1; r0 += per) {
+    const mesh = piece(r0, Math.min(R.length - 1, r0 + per));
+    if (mesh) group.add(mesh);
+  }
+  return group;
 }
 
 // the gravel road surface, on a strip with uv = (metres along, metres across); also laid on bridge decks

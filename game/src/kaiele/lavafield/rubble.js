@@ -85,7 +85,7 @@ export function buildRubble({ world, quality, masks, trackGrid, lavaGrid, featur
   const lite = !!quality.aiLod;
   const mat = rockMaterial(tex, M);
   // budgets: small clinker near the roads, blocks out over the field, big boulders/tumuli slabs to the horizon
-  const NB = { low: 5000, medium: 9000, high: 16000, ultra: 26000 }[q] ?? 9000;
+  const NB = { lite: 2500, low: 5000, medium: 9000, high: 16000, ultra: 26000 }[q] ?? 9000;
   const geos = [clinkerGeometry(11, 1, 0.5), clinkerGeometry(23, 1, 0.35), clinkerGeometry(37, lite ? 0 : 1, 0.25)];
   const CH = lite ? 448 : 320;
   const chunks = new Map();
@@ -188,7 +188,7 @@ export function buildRubble({ world, quality, masks, trackGrid, lavaGrid, featur
     }
   }
   // LOD: a rock of size s is drawn out to about s * K metres
-  const K = { low: 160, medium: 230, high: 320, ultra: 420 }[q] ?? 230;
+  const K = { lite: 110, low: 160, medium: 230, high: 320, ultra: 420 }[q] ?? 230;
   let tick = 0;
   return {
     total, meshes: meshes.length,

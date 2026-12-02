@@ -22,6 +22,7 @@ export async function buildKaieleSky(ctx) {
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.anisotropy = 4;
+  tex.userData.liteMax = 1024; // (Lite cuts textures to 256 px; the sky fills the screen, so it keeps 1024)
 
   // the HDRI's sun, in three's equirect frame; keep the game's azimuth
   const phiH = (info.u - 0.5) * Math.PI * 2;

@@ -138,7 +138,7 @@ export class Ambient {
     this.crater = world.data.crater;
 
     // dry grass on the ash plain and the lower flanks, thinning out up the cone
-    const NG = { low: 9000, medium: 22000, high: 40000, ultra: 64000 }[quality.name] ?? (lite ? 9000 : 22000);
+    const NG = { lite: 3000, low: 9000, medium: 22000, high: 40000, ultra: 64000 }[quality.name] ?? (lite ? 9000 : 22000);
     const gt = grassTextures();
     const gmat = new THREE.MeshStandardMaterial({ map: gt.map, alphaMap: gt.alpha, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.95 });
     gmat.onBeforeCompile = (sh) => {

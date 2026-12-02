@@ -2,12 +2,16 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mulberry, nearTrack } from './world.js';
 import { BREAKABLE } from './crash.js';
+import { quality } from './settings.js';
 
 const BASE = import.meta.env.BASE_URL;
 const ENV = `${BASE}models/env`;
 
+// Lite loads the Wii-sized cut of each model (a few hundred triangles, 256 px textures; tools/lite_props.mjs)
+const KIND = quality().lite ? 'lite' : 'lod';
+
 async function loadModel(loader, name) {
-  const g = await loader.loadAsync(`${ENV}/${name}/${name}_lod.glb`);
+  const g = await loader.loadAsync(`${ENV}/${name}/${name}_${KIND}.glb`);
   const meshes = [];
   g.scene.updateMatrixWorld(true);
   g.scene.traverse((o) => {
@@ -23,19 +27,38 @@ async function loadModel(loader, name) {
 
 // Collects transforms per model and turns them into InstancedMeshes.
 // Props that can be knocked flying keep their batch meshes so the crash code can move single instances.
+// Lite splits each batch into 200 m squares, so what is out of view or past the draw distance isn't drawn at all
+// (one batch for the whole map is drawn whole wherever the camera is) and can be dropped from graphics memory.
+const CELL = quality().lite ? 200 : 0;
 class Scatter {
-  constructor(model, movable) { this.model = model; this.list = []; this.meshes = []; this.movable = movable; }
+  constructor(model, movable) { this.model = model; this.list = []; this.meshes = []; this.movable = movable; this.where = []; }
   add(m) { this.list.push(m.clone()); return this.list.length - 1; }
   build(group, shadows = true) {
     if (!this.list.length) return;
-    for (const { geo, mat } of this.model.meshes) {
-      const im = new THREE.InstancedMesh(geo, mat, this.list.length);
-      this.list.forEach((m, i) => im.setMatrixAt(i, m));
-      im.castShadow = shadows; im.receiveShadow = true;
-      im.computeBoundingSphere();
-      if (this.movable) { im.frustumCulled = false; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); }
-      group.add(im);
-      this.meshes.push(im);
+    const cells = new Map();
+    this.list.forEach((m, i) => {
+      const k = CELL ? `${Math.floor(m.elements[12] / CELL)},${Math.floor(m.elements[14] / CELL)}` : 'all';
+      if (!cells.has(k)) cells.set(k, []);
+      cells.get(k).push(i);
+    });
+    for (const ids of cells.values()) {
+      const part = [];
+      for (const { geo, mat } of this.model.meshes) {
+        const im = new THREE.InstancedMesh(geo, mat, ids.length);
+        ids.forEach((i, j) => im.setMatrixAt(j, this.list[i]));
+        im.castShadow = shadows; im.receiveShadow = true;
+        im.computeBoundingSphere();
+        if (this.movable) {
+          // a knocked prop can fly out of its square: a whole-map batch is never culled, a square's reach is padded
+          if (CELL) im.boundingSphere.radius += 25; else im.frustumCulled = false;
+          im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        }
+        group.add(im);
+        this.meshes.push(im);
+        part.push(im);
+      }
+      // where each placement ended up: the batch meshes it is in, and its index there
+      ids.forEach((i, j) => { this.where[i] = { meshes: part, idx: j }; });
     }
   }
 }
@@ -77,7 +100,10 @@ export function makePlacer(world, models, rnd) {
     const idx = scatter.add(m4);
     if (BREAKABLE[name]) handles.push({ name, model: mdl, idx, meshes: scatter.meshes, matrix: m4.clone(), scale: sc.clone() });
   };
-  const build = (group, shadows = true) => { for (const sc of Object.values(S)) sc.build(group, shadows); };
+  const build = (group, shadows = true) => {
+    for (const sc of Object.values(S)) sc.build(group, shadows);
+    for (const h of handles) Object.assign(h, S[h.name].where[h.idx]);
+  };
   return { put, build, handles };
 }
 

@@ -1,10 +1,10 @@
 # Builds the Wii edition (wii/) with devkitPPC and packages it for the Homebrew Channel.
-# Every run keeps the zip as a workflow artifact; pushes to main also attach it to the "wii-latest" release.
+# Every run keeps the zip as a workflow artifact; pushes to the default branch also attach it to the "wii-latest" release.
 name: Build Gravel Riot for Wii
 
 on:
   push:
-    branches: [main]
+    branches: [main, claude/project-thread-x5x21c]
     paths: ['wii/**', '.github/workflows/wii.yml']
   pull_request:
     paths: ['wii/**', '.github/workflows/wii.yml']
@@ -33,7 +33,7 @@ jobs:
   release:
     name: Attach to the wii-latest release
     needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

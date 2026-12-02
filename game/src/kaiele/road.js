@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { kaieleSet, kaieleShore, KAIELE_GLSL, SAND_GLSL } from './terrain.js';
+import { splitGeometry } from '../lite.js';
 
 // Kai'ele track surfaces: the ribbon of buildTrackRibbon (world.js), split into runs by track.surf, each run laid
 // with its own surface shader. Runs overlap their neighbours by OV rows and fade in and out along the overlap, so
@@ -101,10 +102,14 @@ export function buildKaieleRoads(world, M, track, quality) {
     geo.setIndex(g.idx);
     geo.computeVertexNormals();
     geo.computeBoundingSphere();
-    const mesh = new THREE.Mesh(geo, surfaceMaterial(world, M, k, W, quality));
-    mesh.receiveShadow = true;
-    mesh.renderOrder = 1;
-    group.add(mesh);
+    // (Lite: cut into 300 m squares, so what is out of view or past the draw distance isn't drawn)
+    const mat = surfaceMaterial(world, M, k, W, quality);
+    for (const piece of quality.lite ? splitGeometry(geo) : [geo]) {
+      const mesh = new THREE.Mesh(piece, mat);
+      mesh.receiveShadow = true;
+      mesh.renderOrder = 1;
+      group.add(mesh);
+    }
   }
   return group;
 }

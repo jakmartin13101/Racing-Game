@@ -9,12 +9,14 @@ export const SMOKE_LIGHT = { value: new THREE.Color(1, 1, 1) };
 
 // ---------------------------------------------------------------- sky + sun + env
 // Poly Haven 'clarens_midday' HDRI drives the background, reflections and ambient light.
-export async function buildSky(renderer, scene) {
+// shrink: halve the sky picture this many times (Lite: once, a quarter of the memory)
+export async function buildSky(renderer, scene, { shrink = 0 } = {}) {
   const BASE = import.meta.env.BASE_URL;
   const [hdr, info] = await Promise.all([
     new HDRLoader().loadAsync(`${BASE}env/sky.hdr`),
     fetch(`${BASE}env/sky.json`).then((r) => r.json()),
   ]);
+  for (let k = 0; k < shrink; k++) halveHdr(hdr);
   hdr.mapping = THREE.EquirectangularReflectionMapping;
   // sky dome: HDRI above the horizon, fading into the haze below it (the HDRI's
   // own ground is grassland, which must never show past the volcano terrain)
@@ -44,6 +46,22 @@ export async function buildSky(renderer, scene) {
   const sun = new THREE.Vector3(Math.cos(phi) * Math.cos(el), Math.sin(el), Math.sin(phi) * Math.cos(el)).normalize();
   // the weather takes over the dome for other times of day and skies
   return { sun, dome, hdr, env, pm };
+}
+
+// average each 2 x 2 block of a loaded HDR (half or full float RGBA) into one texel
+function halveHdr(t) {
+  const { width: w, height: h, data } = t.image;
+  if (!data || w < 64 || h < 32) return;
+  const half = t.type === THREE.HalfFloatType;
+  const get = half ? (i) => THREE.DataUtils.fromHalfFloat(data[i]) : (i) => data[i];
+  const W = w >> 1, H = h >> 1, out = new data.constructor(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) for (let c = 0; c < 4; c++) {
+    const i = (y * 2 * w + x * 2) * 4 + c;
+    const v = (get(i) + get(i + 4) + get(i + w * 4) + get(i + w * 4 + 4)) / 4;
+    out[(y * W + x) * 4 + c] = half ? THREE.DataUtils.toHalfFloat(v) : v;
+  }
+  t.image = { width: W, height: H, data: out };
+  t.needsUpdate = true;
 }
 
 // ---------------------------------------------------------------- volcanic plume

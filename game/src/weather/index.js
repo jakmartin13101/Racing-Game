@@ -35,12 +35,12 @@ export class Weather {
     Object.assign(this, { renderer, scene, sun, sunLight, hemi, quality, heightAt, fogBase });
     this.baseSun = sun.clone();
     this.sky = new Sky(renderer, scene, sky);
-    const lite = !!quality.aiLod, low = quality.name === 'low';
-    const nRain = { low: 2200, medium: 4500, high: 8000, ultra: 12000 }[quality.name] ?? 4500;
+    const lite = !!quality.aiLod, low = quality.name === 'low' || !!quality.lite;
+    const nRain = { lite: 1000, low: 2200, medium: 4500, high: 8000, ultra: 12000 }[quality.name] ?? 4500;
     // a dense near layer and a sparse far one
     this.rain = [new Rain(Math.round(nRain * 0.6), [26, 18, 26], 3), new Rain(Math.round(nRain * 0.4), [80, 46, 80], 4)];
     this.snow = [new Snow(Math.round(nRain * 0.5), [30, 20, 30], 5), new Snow(Math.round(nRain * 0.35), [90, 50, 90], 6)];
-    this.splashes = new Splashes(lite ? 250 : 600, heightAt);
+    this.splashes = new Splashes(quality.lite ? 120 : lite ? 250 : 600, heightAt);
     this.lightning = new Lightning(scene);
     for (const r of [...this.rain, ...this.snow]) scene.add(r.mesh);
     scene.add(this.splashes.crown, this.splashes.ring);

@@ -2,6 +2,10 @@ import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { mulberry } from '../world.js';
+import { splitGeometry } from '../lite.js';
+import { quality } from '../settings.js';
+
+const LITE = !!quality().lite;
 
 // Shared kit for the Kai'ele coast set pieces (Kahakai, Pali Kai): PBR texture sets, a geometry merger with
 // vertex colours (one draw call per material for a whole village), metre-UV boxes, lumpy basalt, low-poly
@@ -116,10 +120,13 @@ export class Merge {
       const g = mergeGeometries(list, false);
       list.forEach((x) => x.dispose());
       g.computeBoundingSphere();
-      const mesh = new THREE.Mesh(g, mats[k]);
-      mesh.castShadow = shadow; mesh.receiveShadow = receive;
-      group.add(mesh);
-      out.push(mesh);
+      // (Lite: a set spread over the map is cut into 300 m squares, so what is out of view isn't drawn)
+      for (const piece of LITE && g.boundingSphere.radius > 250 ? splitGeometry(g) : [g]) {
+        const mesh = new THREE.Mesh(piece, mats[k]);
+        mesh.castShadow = shadow; mesh.receiveShadow = receive;
+        group.add(mesh);
+        out.push(mesh);
+      }
     }
     this.parts = {};
     return out;

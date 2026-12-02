@@ -19,7 +19,7 @@ npm run dist:win   # Windows installer -> release/GravelRiot-Setup.exe (needs ma
 - **World Race**: a four-round championship (Ashfall Village, Summit Sprint, Caldera Loop, and Eruption as
   the finale) with 10-8-6-5-4-3-2-1 points and standings after each round.
 - **Quick Race**: any track, 0 to 7 opponents, easy / normal / hard AI, lap count, truck paint.
-- **Settings**: graphics preset (low / medium / high / ultra), frame-rate cap (30 / 60 / uncapped), camera, touch
+- **Settings**: graphics preset (lite / low / medium / high / ultra), frame-rate cap (30 / 60 / uncapped), camera, touch
   steering style (buttons or tilt), auto-accelerate, steering assist, FPS counter, driver name. The bottom line
   names the graphics card the game is drawing on.
 
@@ -65,6 +65,35 @@ resolution or more and scales down, uses finer terrain, more rocks, an 8K shadow
 full-resolution ambient occlusion, height fog that pools in the valleys and glows towards the sun, sun shafts
 through the ash, depth of field, heat shimmer near lava, ultra anti-aliasing and more tyre marks, and steps
 the physics at 120 Hz instead of 60.
+
+**Lite** is for old or weak hardware (an old laptop, a cheap phone) and is never the default. Its budgets are set
+as if the game had to fit a Nintendo Wii (88 MB of memory for everything, a 729 MHz CPU, a 480-line picture, no
+programmable shaders to spare), so it doubles as the plan for what a Wii version has to cut; the browser build
+itself won't run on a Wii. What it does (`src/lite.js`, the `lite` preset in `src/settings.js`):
+
+- **480 lines**: the picture is drawn 480 pixels tall whatever the window (854 x 480 on a wide screen) and scaled up.
+- **Trucks stay easy to tell apart**: every truck uses a 14k-triangle cut of the truck (`models/truck_lite.glb`,
+  60% of the distant-opponent model the other presets use far away) with its full paint, numbers and light bar,
+  and its textures stop at 512 px where everything else stops at 256 px. The paint loses its clear coat.
+- **Only what is near is loaded**: nothing past 900 m is drawn (the fog thickens so the world has faded out by then),
+  the ground, the roads and the scattered rocks and props are cut into tiles so whatever is out of view or out of
+  range isn't drawn, and scenery that stays out of range for a few seconds is dropped from graphics memory
+  (three.js uploads it again when it comes back). Ground tiles past 350 m use every other grid line, with a skirt
+  under each tile hiding the cracks.
+- **Simple textures far away**: past 90 m a prop or building is drawn with a flat 4 x 4 stand-in of its texture and
+  no normal or roughness maps, so the real textures are only needed close up (and drop out of memory otherwise).
+- **Light models**: rocks, barrels, tyres, trees and the rest load a cut of a few hundred triangles each with
+  256 px textures (`models/env/*/*_lite.glb`). The other presets draw every rock and tyre on the map at full
+  detail wherever the camera is, over 30 million triangles a frame on the Caldera Loop grid; Lite's whole frame
+  there is about 0.3 million (under a million on the Kai'ele tracks).
+- **No screen effects or shadow maps**: no bloom, ambient occlusion, motion blur, lens drops, vignette, grain or
+  anti-aliasing (only the colour grade stays); a soft blob under each truck stands in for shadows.
+- **Less of everything else**: fewer rocks, grass, rain, splashes, dust, sparks, smoke and fire particles, simpler
+  crash damage and explosions, fewer tyre marks, a smaller ground normal map, and the Kai'ele plants and lava
+  field thinned out.
+
+With *Show FPS* on, Lite's HUD line also shows what is in graphics memory: geometries and textures loaded, how many
+are streamed out, and triangles drawn. `node tools/lite_models.mjs` rebuilds the light models.
 
 ## Weather and time of day
 
@@ -135,7 +164,7 @@ Cameras: chase, far chase, hood, bumper and trackside TV.
 `tools/truck/split.py` cuts the breakable parts out of the baked truck models.
 
 URL options: `?race=caldera|village|summit|eruption`, `&weather=clear|cloudy|lightrain|rain|heavyrain|storm|fog|snow|blizzard`, `&time=morning|day|evening|night` (`&anywx` ignores the track's climate), `&ai=N`, `&laps=N`, `&diff=easy|normal|hard`, `&cam=...`,
-`?q=low|medium|high|ultra`, `?sub=N` (physics substeps), `?nofog`, `?noshafts`, `?nodof`, `?noskid`, `?fps=N`, `?auto` (autopilot), `?blow` (force an engine blow), `?lose=0..3` (tear that tyre off the player's truck), `?at=N&yaw=R&ram=V` (crash test), `?dent=front:22,left:14,top:9` (hit the player's truck that hard on those sides, from 1 s in), `?boomt=S` (a wreck's tank goes up S seconds after it is totaled), `?cine=A&cined=D&cineh=H&cinel=L` (the wreck camera at a fixed angle, distance and height, for damage shots), `?lava=N` (Eruption: start the lava N m behind the truck placed with `at`), `?screen=quick|world|settings` (open on that menu), `?breakao` (fake a black picture from the ambient occlusion pass, to check the start-up fallback; `?breakao=all` fakes one from the whole effect chain), `?trace` (log truck progress), `?look=x,y,z,tx,ty,tz` (a fixed camera, for scenery shots), `?still=N` (render one frame after N simulated steps,
+`?q=lite|low|medium|high|ultra`, `?sub=N` (physics substeps), `?nofog`, `?noshafts`, `?nodof`, `?noskid`, `?fps=N`, `?auto` (autopilot), `?blow` (force an engine blow), `?lose=0..3` (tear that tyre off the player's truck), `?at=N&yaw=R&ram=V` (crash test), `?dent=front:22,left:14,top:9` (hit the player's truck that hard on those sides, from 1 s in), `?boomt=S` (a wreck's tank goes up S seconds after it is totaled), `?cine=A&cined=D&cineh=H&cinel=L` (the wreck camera at a fixed angle, distance and height, for damage shots), `?lava=N` (Eruption: start the lava N m behind the truck placed with `at`), `?screen=quick|world|settings` (open on that menu), `?breakao` (fake a black picture from the ambient occlusion pass, to check the start-up fallback; `?breakao=all` fakes one from the whole effect chain), `?trace` (log truck progress), `?look=x,y,z,tx,ty,tz` (a fixed camera, for scenery shots), `?still=N` (render one frame after N simulated steps,
 used for headless captures).
 
 ## Code
@@ -147,7 +176,7 @@ ride height, droop, drop landings, body roll and what happens when a tyre is tor
 queries), `vehicle.js` (truck physics and visuals), `ai.js` (opponent drivers), `race.js` (grid, laps,
 respawns, results), `camera.js` (the TV camera checks its line of sight and moves when terrain or a building gets in the way),
 `hazards.js` (bombs, boulders, the Caldera lava breakout), `eruption.js` (Eruption's heaves, fissures, crater leap, lava fountains, lava flow and road rocks), `ultra.js` (height fog, sun shafts, depth of field, tyre marks), `weather/` (sky, time of day, rain, snow, lightning, wet surfaces, truck lights), `damage.js` (zones, parts, glass, lamps, fire), `softbody.js` (the crumple lattice and its shader patch),
-`engine.js` (the procedural engine bay), `explosion.js` (fireballs, shock rings, scorch marks), `crash.js`, `fx.js` (smoke, fire,
+`lite.js` (the Lite preset's texture cuts, streaming and blob shadows), `engine.js` (the procedural engine bay), `explosion.js` (fireballs, shock rings, scorch marks), `crash.js`, `fx.js` (smoke, fire,
 motion blur), `input.js` (keyboard, gamepad, touch, tilt), `ui.js` / `ui.css` (menus,
 HUD), `menu.js` (the stills behind the menus and the animated track map), `settings.js` (presets and saved settings), `props.js` and `village.js` (scenery). The desktop
 wrapper is `electron/main.cjs`, and `electron/installer.nsi` builds the installer.
@@ -184,4 +213,5 @@ python tools/decimate_props.py    # game-budget rock/prop models -> public/model
 python tools/truck/bake.py        # truck model + baked textures -> public/models/truck*
 python tools/truck/lod.py         # low-poly truck for distant opponents
 python tools/truck/split.py       # breakable parts (run after bake.py and lod.py)
+node tools/lite_models.mjs        # the Lite preset's truck and props (needs gltf-transform, meshoptimizer, sharp)
 ```
